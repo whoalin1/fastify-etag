@@ -151,3 +151,42 @@ test('trailer option supports a custom hash function for streaming responses', a
   t.assert.strictEqual(res.body, 'hello world')
   t.assert.strictEqual(res.trailers.etag, expected)
 })
+
+test('trailer option forwards streaming response errors', async (t) => {
+  const app = Fastify()
+  await app.register(Etag, { trailer: true })
+  app.get('/', async () => new Readable({
+    read () {
+      this.push('hello')
+      setImmediate(() => this.destroy(new Error('boom')))
+    }
+  }))
+
+  await app.listen({ port: 0 })
+  const { port } = app.server.address()
+
+  try {
+    const result = await new Promise((resolve) => {
+      const timer = setTimeout(() => finish({ outcome: 'timeout' }), 1000)
+      function finish (result) {
+        clearTimeout(timer)
+        resolve(result)
+      }
+
+      const req = http.get({ port, path: '/' }, (res) => {
+        res.resume()
+        res.on('aborted', () => finish({ outcome: 'aborted', statusCode: res.statusCode }))
+        res.on('error', () => finish({ outcome: 'response-error', statusCode: res.statusCode }))
+        res.on('end', () => finish({ outcome: 'end', statusCode: res.statusCode }))
+      })
+      req.on('error', () => finish({ outcome: 'request-error' }))
+    })
+
+    t.assert.notStrictEqual(result.outcome, 'timeout')
+    if (result.outcome === 'end') {
+      t.assert.strictEqual(result.statusCode, 500)
+    }
+  } finally {
+    await app.close()
+  }
+})

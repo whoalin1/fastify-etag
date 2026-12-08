@@ -112,6 +112,9 @@ async function fastifyEtag (app, { algorithm, hashFn, weak, replyWith304 = true,
     if (!etag) {
       if (trailer && typeof payload?.pipe === 'function') {
         const streamHash = createStreamHash()
+        payload.once('error', (err) => {
+          streamHash.stream.destroy(err)
+        })
         reply.trailer('etag', (_reply, _payload, done) => {
           done(null, streamHash.digest())
         })
